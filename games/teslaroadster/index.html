@@ -4494,6 +4494,170 @@ addEventListener('keydown',e=>{if(paused||building||e.repeat||!foot.on)return;
    if(IN.ctx=='gun'){dispatchEvent(new CustomEvent('rc:gunstore'));return}
    const c=IN.ctx=='tip'?20:10;if(SAVE.cash<c){msg('Not enough cash');return}SAVE.cash-=c;updHud();try{localStorage.setItem(SV,JSON.stringify(SAVE))}catch(x){}
   if(IN.ctx=='tip'){room.tip=3;msg('The crowd cheers!')}else msg('Cheers!')}},true);
+// ===== interiors: living people, punching, bone breaking, nicer rooms =====
+(function () {
+    const R = Math.random, red = new T.Color(0x7a1020), snd = () => { try { noiseBurst(.07, 2600, .6) } catch (e) { } };
+    const _en = enter; enter = function () { const r = _en.apply(this, arguments); try { dress(room) } catch (e) { } return r };
+    function dress(r) {
+        const g = r.g, u = g.userData; if (u.dec) return; u.dec = 1; const W = r.RW, D = r.RD, H = r.H, nx = Math.max(1, Math.floor(W / 6)), nz = Math.max(1, Math.floor(D / 6)),
+            lm = new T.MeshBasicMaterial({ color: 0xfff0d0 }), pm = new T.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: .1, depthWrite: false, blending: T.AdditiveBlending });
+        for (let i = 0; i < nx; i++)for (let j = 0; j < nz; j++) {
+            const x = -W / 2 + W * (i + .5) / nx, z = -D / 2 + D * (j + .5) / nz, m = new T.Mesh(new T.BoxGeometry(1.5, .05, .6), lm); m.position.set(x, H - .04, z); g.add(m);
+            const pl = new T.Mesh(new T.CircleGeometry(2.6, 20), pm); pl.rotation.x = -Math.PI / 2; pl.position.set(x, .03, z); g.add(pl)
+        }
+        const rug = new T.Mesh(new T.PlaneGeometry(W * .42, D * .34), new T.MeshStandardMaterial({ color: [0x6b2a2a, 0x2a4a6b, 0x4a5a3a, 0x5a3a6b][(W * 7 | 0) % 4], roughness: 1 })); rug.rotation.x = -Math.PI / 2; rug.position.y = .015; g.add(rug);
+        for (let i = 0; i < 3; i++) { const f = new T.Mesh(new T.BoxGeometry(1.1, .8, .05), new T.MeshStandardMaterial({ color: [0x2b3f5c, 0x7a4a2a, 0x3a5c3a][i], roughness: .6 })); f.position.set(-W / 4 + i * W / 4, H * .6, -D / 2 + .06); g.add(f) }
+    }
+    function brk(q, b) {
+        const bm = q.m.userData.bones && q.m.userData.bones[b]; if (!bm || q.brk[b]) return; q.brk[b] = 1; if (b >= 4) q.leg = 1;
+        bm.rotation.z = (R() < .5 ? 1 : -1) * .8; bm.material = bm.material.clone(); bm.material.color.lerp(red, .55);
+        const fr = new T.Mesh(new T.BoxGeometry(.028, .15, .028), new T.MeshBasicMaterial({ color: 0xf2ecdc })); fr.position.set(.05, 0, .035); fr.rotation.z = .6; bm.add(fr); snd(); msg('SNAP!')
+    }
+    function target(q, flee) {
+        const W = room.RW, D = room.RD, m = q.m;
+        for (let k = 0; k < 8; k++) {
+            let x = (R() - .5) * (W - 1.4), z = (R() - .5) * (D - 1.4); if (flee) { x = cl(m.position.x + (m.position.x - IN.x) * 3 + (R() - .5) * 3, -W / 2 + .7, W / 2 - .7); z = cl(m.position.z + (m.position.z - IN.z) * 3 + (R() - .5) * 3, -D / 2 + .7, D / 2 - .7) }
+            if (!room.fb.some(b => x > b[0] - .6 && x < b[1] + .6 && z > b[2] - .6 && z < b[3] + .6)) { q.tx = x; q.tz = z; return }
+        }
+    }
+    window.IPN = dt => { if (foot.punch > 0) { foot.punch -= dt; if (foot.punch < .22 && !foot.done) { foot.done = true; IHIT() } } return foot.punch > 0 ? 1 - foot.punch / .38 : 0 };
+    function IHIT() {
+        const L = room.g.userData.ppl; if (!L) return; let any = 0;
+        for (const q of L) {
+            const m = q.m, dx = m.position.x - IN.x, dz = m.position.z - IN.z, d = Math.hypot(dx, dz) || 1;
+            if (d < 1.9 && (dx * Math.sin(foot.face) + dz * Math.cos(foot.face)) / d > .3) {
+                any = 1; const u = m.userData; q.vx = dx / d * 4.5; q.vz = dz / d * 4.5;
+                if (q.st != 'down') { q.st = 'down'; q.t = 0; u.aL.rotation.set(R() * 2 - 1, 0, .4 + R()); u.aR.rotation.set(R() * 2 - 1, 0, -.4 - R()); u.lL.rotation.set(R() * .8, 0, .2); u.lR.rotation.set(-R() * .8, 0, -.2); if (u.kL) { u.kL.rotation.x = R(); u.kR.rotation.x = R() } }
+                if (R() < .6) brk(q, (R() * 8) | 0)
+            } else if (q.st != 'down' && d < 8) { q.st = 'flee'; q.ft = 4; target(q, 1) }
+        }
+        if (any) { try { noiseBurst(.08, 300, .5) } catch (e) { } }
+    }
+    window.IPPL = dt => {
+        const L = room.g.userData.ppl; if (!L) return; const W = room.RW, D = room.RD, t = performance.now() * .001;
+        for (const q of L) {
+            const m = q.m, u = m.userData, P = m.position;
+            if (q.st == 'down') {
+                q.t += dt; q.vx *= .92; q.vz *= .92; P.x = cl(P.x + q.vx * dt, -W / 2 + .4, W / 2 - .4); P.z = cl(P.z + q.vz * dt, -D / 2 + .4, D / 2 - .4);
+                m.rotation.x += (-1.5 - m.rotation.x) * Math.min(1, dt * 8); P.y = .12;
+                if (q.leg) m.rotation.y += Math.sin(t * 3 + q.ph) * dt * .6; // writhing, stays down for good
+                else if (q.t > 3.5) { q.st = 'idle'; q.w = 1; P.y = 0 }
+                continue
+            }
+            if (q.dance && (q.st == 'idle' || q.st == 'walk')) {
+                const hot = room.tip > 0, a0 = q.ph0 || 0;
+                if (q.dance == 2) { let a = Math.atan2(IN.x - P.x, IN.z - P.z) - m.rotation.y; m.rotation.y += Math.atan2(Math.sin(a), Math.cos(a)) * Math.min(1, dt * 3); anim(m, 0, 0, 0) }
+                else { P.y = Math.abs(Math.sin(t * 5 + a0)) * (hot ? .12 : .04); m.rotation.x += (0 - m.rotation.x) * Math.min(1, dt * 6); anim(m, t * 4 + a0, hot ? 1.1 : .6, 0); m.rotation.y += Math.sin(t * 2 + a0) * dt * 1.2; if (a0 > 3) { u.aL.rotation.set(-2.2 + Math.sin(t * 6 + a0) * .4, 0, .3); u.aR.rotation.set(-2.2 + Math.sin(t * 6 + a0 + 1) * .4, 0, -.3) } }
+                continue
+            }
+            m.rotation.x += (0 - m.rotation.x) * Math.min(1, dt * 6); P.y = 0;
+            const dx = q.tx - P.x, dz = q.tz - P.z, d = Math.hypot(dx, dz); let amp = 0;
+            if (q.st == 'idle') { q.w -= dt; if (q.w <= 0) { q.st = 'walk'; target(q) } }
+            else {
+                if (q.st == 'flee' && (q.ft -= dt) <= 0) q.st = 'walk';
+                const sp = q.st == 'flee' ? 3.4 : 1.1;
+                if (d < .25) { q.st = 'idle'; q.w = 1.5 + R() * 5 }
+                else { P.x += dx / d * sp * dt; P.z += dz / d * sp * dt; let a = Math.atan2(dx, dz) - m.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a)); m.rotation.y += a * Math.min(1, dt * 8); amp = sp > 2 ? 1.1 : .55; q.ph += sp * dt * 1.9 }
+            }
+            for (const b of room.fb) { const cx = cl(P.x, b[0], b[1]), cz = cl(P.z, b[2], b[3]), ex = P.x - cx, ez = P.z - cz, dd = Math.hypot(ex, ez); if (dd < .4 && dd > 1e-4) { P.x = cx + ex / dd * .4; P.z = cz + ez / dd * .4 } }
+            anim(m, q.ph, amp, 0);
+            if (q.brk[0] || q.brk[1]) u.aL.rotation.set(.2, 0, .5); if (q.brk[2] || q.brk[3]) u.aR.rotation.set(.2, 0, -.5)
+        }
+    }
+    const _kn = knock; knock = function (n) { n.keep = true; return _kn.apply(this, arguments) }; // everyone you touch is persistent
+})();
+
+// ===== nightclubs, automatic day/night + weather, witnesses, combo finisher =====
+(function () {
+    const R = Math.random, B0 = (g, w, h, d, x, y, z, c, basic) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), basic ? new T.MeshBasicMaterial({ color: c }) : new T.MeshStandardMaterial({ color: c, roughness: .4, metalness: .2 })); m.position.set(x, y, z); g.add(m); return m };
+    function club(r) {
+        const g = r.g, u = g.userData; if (r.kind != 'shop' || u.cb !== undefined) return;
+        u.cb = ((r.RW * 131 + r.RD * 17) | 0) % 3 == 0; if (!u.cb) return;
+        const W = r.RW, D = r.RD, H = r.H, bx = -W * .12, bz = D / 2 - 1.4, dj = [W * .3, D / 2 - 1.6]; u.bx = bx; u.bz = bz; u.dj = dj;
+        B0(g, W * .5, 1.1, .9, bx, .55, bz - .6, 0x1a1a22); B0(g, W * .5, .08, 1.1, bx, 1.14, bz - .6, 0x3a2a1a);
+        for (let i = 0; i < 14; i++)B0(g, .12, .3, .12, bx - W * .23 + i * W * .036, 1.33, bz - .6, [0xff3355, 0x33ddff, 0xffcc22, 0x66ff88][i % 4], 1);
+        B0(g, W * .5, 2.2, .2, bx, 1.5, D / 2 - .12, 0x15151c); B0(g, 3.2, 1.1, 1.3, dj[0], .55, dj[1], 0x111118); B0(g, 2, .05, .5, dj[0], 1.3, dj[1], 0x44ccff, 1);
+        r.fb.push([bx - W * .25, bx + W * .25, bz - 1.2, bz], [dj[0] - 1.6, dj[0] + 1.6, dj[1] - .7, dj[1] + .7]);
+        const tiles = [], tw = W * .1, td = D * .09;
+        for (let i = 0; i < 4; i++)for (let j = 0; j < 3; j++)tiles.push(B0(g, tw, .02, td, (i - 1.5) * tw * 1.05, .03, D * .08 + (j - 1) * td * 1.05, 0xff00ff, 1));
+        for (const sd of [-1, 1]) B0(g, .06, .06, D * .8, sd * (W / 2 - .1), H - .3, 0, sd < 0 ? 0xff2aa0 : 0x22d7ff, 1);
+        const spots = [0, 1, 2].map(i => { const m = new T.Mesh(new T.CircleGeometry(1.7, 24), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .32, depthWrite: false, blending: T.AdditiveBlending })); m.rotation.x = -Math.PI / 2; m.position.y = .05; g.add(m); return m });
+        const L = u.ppl = u.ppl || [], add = (x, z, dance) => { const m = person(g, {}, x, z, R() * 6.28); m.rotation.order = 'YXZ'; L.push({ m, tx: x, tz: z, ph: R() * 6, ph0: R() * 6, w: 0, st: 'idle', t: 0, ft: 0, vx: 0, vz: 0, brk: {}, dance }) };
+        for (let i = 0; i < 10; i++)add((R() - .5) * W * .36, D * .08 + (R() - .5) * D * .24, 1); add(bx + 1, bz + .25, 2);
+        u.cf = (t) => { tiles.forEach((m, k) => m.material.color.setHSL((t * .3 + k * .09) % 1, 1, .5)); spots.forEach((m, i) => { m.position.x = Math.sin(t * .7 + i * 2) * W * .3; m.position.z = D * .08 + Math.cos(t * .9 + i) * D * .15; m.material.color.setHSL((t * .2 + i * .33) % 1, 1, .55) }); hemi.intensity = .22; fill.intensity = .04 };
+    }
+    const _en = enter; enter = function () { const r = _en.apply(this, arguments); try { club(room) } catch (e) { } return r };
+    const _lv = leave; leave = function () { _lv.apply(this, arguments); try { applyTime() } catch (e) { } };
+    window.CLUBCTX = () => { const u = room.g.userData; if (!u.cb) return; if (Math.hypot(IN.x - u.bx, IN.z - (u.bz - 1.8)) < 2.4) IN.ctx = 'drink'; else if (Math.hypot(IN.x - u.dj[0], IN.z - (u.dj[1] - 1.4)) < 2.2) IN.ctx = 'tip' };
+    const _ip = window.IPPL; window.IPPL = function (dt) { _ip(dt); const f = room.g.userData.cf; if (f) f(performance.now() * .001, dt); if (room.tip > 0) room.tip -= dt };
+    // ---- automatic day/night cycle (15 real minutes per day) + random rain storms
+    let wx = 120 + R() * 120;
+    setInterval(() => {
+        const a = $('auto'); if (!a || !a.checked || paused || building) return;
+        S.time = (S.time + .25 * 24 / 900) % 24; const h = Math.floor(S.time), m = Math.floor((S.time - h) * 60); $('t').value = S.time; $('tv').textContent = h + ':' + (m < 10 ? '0' : '') + m;
+        try { applyTime() } catch (e) { }
+        if ((wx -= .25) <= 0) { const r = $('rain'); r.checked = !r.checked; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); wx = r.checked ? 60 + R() * 90 : 150 + R() * 200; msg(r.checked ? 'Rain is rolling in' : 'The rain is clearing') }
+    }, 250);
+    // ---- witnesses panic and may call the cops; third punch in a row is a bone-breaking finisher
+    let cmb = 0, lp = 0, pu = 0, lastC = 0, heavy = 0;
+    setInterval(() => { if (foot.punch > .3 && !pu) { pu = 1; const n = performance.now(); cmb = n - lp < 900 ? cmb + 1 : 1; lp = n; if (cmb >= 3) { heavy = 1; cmb = 0 } } else if (foot.punch <= 0) pu = 0 }, 30);
+    const _kn = knock; knock = function (n, vx, vz, vy, dead) {
+        const near = foot.on && !IN && Math.hypot(n.x - foot.x, n.z - foot.z) < 2.6, first = !n.keep;
+        if (near && heavy) { arguments[1] = vx * 2.2; arguments[2] = vz * 2.2; arguments[3] = 7 }
+        const r = _kn.apply(this, arguments);
+        if (near && heavy && n.rag) { heavy = 0; try { ragBreak(n, (R() * 8) | 0); ragBreak(n, (R() * 8) | 0) } catch (e) { } msg('COMBO FINISHER!') }
+        if (first && foot.on && !IN) { try { scare(n.x, n.z, 22) } catch (e) { } const t = performance.now(); if (near && t - lastC > 6000) { lastC = t; crime(.5) } }
+        return r
+    };
+})();
+
+// ===== sound (rain + club music), evading the cops, Rooftop Run mission =====
+(function () {
+    const R = Math.random; let rg = null, mg = null, nb = null, nx = 0, step = 0;
+    const A = () => { try { return ax() } catch (e) { return null } };
+    function ensure(c) {
+        if (rg) return; nb = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++)d[i] = Math.random() * 2 - 1;
+        const ns = c.createBufferSource(); ns.buffer = nb; ns.loop = true; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = .5; rg = c.createGain(); rg.gain.value = 0; ns.connect(f); f.connect(rg); rg.connect(c.destination); ns.start();
+        mg = c.createGain(); mg.gain.value = .5; mg.connect(c.destination)
+    }
+    const kick = (c, t) => { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + .12); g.gain.setValueAtTime(.9, t); g.gain.exponentialRampToValueAtTime(.001, t + .3); o.connect(g); g.connect(mg); o.start(t); o.stop(t + .32) };
+    const bass = (c, t, m) => { const o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 440 * Math.pow(2, (m - 69) / 12); f.type = 'lowpass'; f.frequency.value = 500; g.gain.setValueAtTime(.18, t); g.gain.exponentialRampToValueAtTime(.001, t + .22); o.connect(f); f.connect(g); g.connect(mg); o.start(t); o.stop(t + .25) };
+    const hat = (c, t) => { const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = nb; f.type = 'highpass'; f.frequency.value = 7000; g.gain.setValueAtTime(.12, t); g.gain.exponentialRampToValueAtTime(.001, t + .05); s.connect(f); f.connect(g); g.connect(mg); s.start(t); s.stop(t + .06) };
+    setInterval(() => {
+        if (paused) return; const c = A(); if (!c || c.state != 'running') return; ensure(c);
+        const rain = ($('rain') || {}).checked, vol = (typeof S.vol == 'number' ? S.vol : 1);
+        rg.gain.setTargetAtTime(rain ? (IN ? .02 : .09) * vol : 0, c.currentTime, .5); mg.gain.value = .5 * vol;
+        if (IN && room && room.g.userData.cb) {
+            if (nx < c.currentTime) nx = c.currentTime + .05;
+            while (nx < c.currentTime + .25) { const st = step % 16; if (st % 4 == 0) kick(c, nx); if (st % 2 == 1) hat(c, nx); if (st % 4 == 2) bass(c, nx, [36, 36, 39, 34][(step >> 2) % 4]); nx += 60 / 128 / 4; step++ }
+        } else nx = 0
+    }, 100);
+    // lose the cops: get out of their sight (or hide inside a building) for 12 s
+    let lost = 0;
+    setInterval(() => {
+        if (paused || !stars) { lost = 0; return } let m = 1e9; for (const a of ai) if (a.cop && a.mode == 'chase' && a.m.visible) m = Math.min(m, Math.hypot(a.x - p.x, a.z - p.z));
+        if (m > 170 || IN) lost += .5; else lost = Math.max(0, lost - 1);
+        if (lost >= 12) { lost = 0; clearWanted(); msg('You lost the cops') } else if (lost >= 2 && Math.round(lost * 2) % 8 == 0) msg('Hiding... ' + Math.ceil(12 - lost) + 's')
+    }, 500);
+    // Rooftop Run (press J): get to the green-beacon skyscraper roof in time by car, helicopter, plane or on foot
+    let rr = null, bm = null;
+    function start() {
+        if (rr) { msg('Rooftop Run already active'); return } const f = window.fly, on = foot.on && !IN, px = f ? f.x : on ? foot.x : p.x, pz = f ? f.z : on ? foot.z : p.z, L = [];
+        for (const b of col) { if (b.x0 === undefined || b.y1 < 70) continue; const d = Math.hypot((b.x0 + b.x1) / 2 - px, (b.z0 + b.z1) / 2 - pz); if (d > 250 && d < 800) L.push(b) }
+        if (!L.length) { msg('No tall rooftops in range'); return } const b = L[(R() * L.length) | 0]; rr = { b, t: 150 };
+        if (!bm) { bm = new T.Mesh(new T.CylinderGeometry(3, 3, 120, 16, 1, true), new T.MeshBasicMaterial({ color: 0x44ff88, transparent: true, opacity: .35, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide })); scene.add(bm) }
+        bm.visible = true; bm.position.set((b.x0 + b.x1) / 2, b.y1 + 60, (b.z0 + b.z1) / 2); msg('ROOFTOP RUN: reach the green-beacon roof in 150s!')
+    }
+    const end = () => { rr = null; if (bm) bm.visible = false };
+    setInterval(() => {
+        if (!rr || paused) return; rr.t -= .25; const b = rr.b, f = window.fly, on = foot.on && !IN, x = f ? f.x : on ? foot.x : p.x, y = f ? f.y : on ? foot.y : p.y, z = f ? f.z : on ? foot.z : p.z;
+        if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && y >= b.y1 - 1.5 && y < b.y1 + 4) { const r = 1500 + Math.round(rr.t * 20); SAVE.cash += r; updHud(); try { localStorage.setItem(SV, JSON.stringify(SAVE)) } catch (e) { } msg('ROOFTOP RUN COMPLETE +$' + r); end() }
+        else if (rr.t <= 0) { msg('Rooftop Run failed'); end() }
+        else if (Math.abs(rr.t % 30) < .13) msg('Rooftop Run: ' + Math.ceil(rr.t) + 's left, ' + Math.round(Math.hypot((b.x0 + b.x1) / 2 - x, (b.z0 + b.z1) / 2 - z)) + 'm away')
+    }, 250);
+    addEventListener('keydown', e => { if (e.code == 'KeyJ' && !e.repeat && !paused && !building && !IN) start() });
+    setTimeout(() => { try { msg('Press J for a Rooftop Run') } catch (e) { } }, 9000);
+})();
 (function w(){if(!foot.on){pr.style.display='none';if(IN)leave()}requestAnimationFrame(w)})();
 })();
 
@@ -5515,125 +5679,6 @@ camUpd=function(dt){
   cam.near=.06;cam.fov+=(78+Math.min(Math.hypot(p.vx,p.vz)*.15,12)-cam.fov)*.2;cam.updateProjectionMatrix();
 };
 addEventListener('keydown',e=>{if(e.code=='KeyX'&&!e.repeat&&!foot.on&&!paused&&!building){cpOn=!cpOn;msg(cpOn?'Cockpit view - X for chase view':'Chase view - X for cockpit view')}});
-})();
-</script>
-<script>
-// ===== interiors: living people, punching, bone breaking, nicer rooms =====
-(function () {
-    const R = Math.random, red = new T.Color(0x7a1020), snd = () => { try { noiseBurst(.07, 2600, .6) } catch (e) { } };
-    const _en = enter; enter = function () { const r = _en.apply(this, arguments); try { dress(room) } catch (e) { } return r };
-    function dress(r) {
-        const g = r.g, u = g.userData; if (u.dec) return; u.dec = 1; const W = r.RW, D = r.RD, H = r.H, nx = Math.max(1, Math.floor(W / 6)), nz = Math.max(1, Math.floor(D / 6)),
-            lm = new T.MeshBasicMaterial({ color: 0xfff0d0 }), pm = new T.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: .1, depthWrite: false, blending: T.AdditiveBlending });
-        for (let i = 0; i < nx; i++)for (let j = 0; j < nz; j++) {
-            const x = -W / 2 + W * (i + .5) / nx, z = -D / 2 + D * (j + .5) / nz, m = new T.Mesh(new T.BoxGeometry(1.5, .05, .6), lm); m.position.set(x, H - .04, z); g.add(m);
-            const pl = new T.Mesh(new T.CircleGeometry(2.6, 20), pm); pl.rotation.x = -Math.PI / 2; pl.position.set(x, .03, z); g.add(pl)
-        }
-        const rug = new T.Mesh(new T.PlaneGeometry(W * .42, D * .34), new T.MeshStandardMaterial({ color: [0x6b2a2a, 0x2a4a6b, 0x4a5a3a, 0x5a3a6b][(W * 7 | 0) % 4], roughness: 1 })); rug.rotation.x = -Math.PI / 2; rug.position.y = .015; g.add(rug);
-        for (let i = 0; i < 3; i++) { const f = new T.Mesh(new T.BoxGeometry(1.1, .8, .05), new T.MeshStandardMaterial({ color: [0x2b3f5c, 0x7a4a2a, 0x3a5c3a][i], roughness: .6 })); f.position.set(-W / 4 + i * W / 4, H * .6, -D / 2 + .06); g.add(f) }
-    }
-    function brk(q, b) {
-        const bm = q.m.userData.bones && q.m.userData.bones[b]; if (!bm || q.brk[b]) return; q.brk[b] = 1; if (b >= 4) q.leg = 1;
-        bm.rotation.z = (R() < .5 ? 1 : -1) * .8; bm.material = bm.material.clone(); bm.material.color.lerp(red, .55);
-        const fr = new T.Mesh(new T.BoxGeometry(.028, .15, .028), new T.MeshBasicMaterial({ color: 0xf2ecdc })); fr.position.set(.05, 0, .035); fr.rotation.z = .6; bm.add(fr); snd(); msg('SNAP!')
-    }
-    function target(q, flee) {
-        const W = room.RW, D = room.RD, m = q.m;
-        for (let k = 0; k < 8; k++) {
-            let x = (R() - .5) * (W - 1.4), z = (R() - .5) * (D - 1.4); if (flee) { x = cl(m.position.x + (m.position.x - IN.x) * 3 + (R() - .5) * 3, -W / 2 + .7, W / 2 - .7); z = cl(m.position.z + (m.position.z - IN.z) * 3 + (R() - .5) * 3, -D / 2 + .7, D / 2 - .7) }
-            if (!room.fb.some(b => x > b[0] - .6 && x < b[1] + .6 && z > b[2] - .6 && z < b[3] + .6)) { q.tx = x; q.tz = z; return }
-        }
-    }
-    window.IPN = dt => { if (foot.punch > 0) { foot.punch -= dt; if (foot.punch < .22 && !foot.done) { foot.done = true; IHIT() } } return foot.punch > 0 ? 1 - foot.punch / .38 : 0 };
-    function IHIT() {
-        const L = room.g.userData.ppl; if (!L) return; let any = 0;
-        for (const q of L) {
-            const m = q.m, dx = m.position.x - IN.x, dz = m.position.z - IN.z, d = Math.hypot(dx, dz) || 1;
-            if (d < 1.9 && (dx * Math.sin(foot.face) + dz * Math.cos(foot.face)) / d > .3) {
-                any = 1; const u = m.userData; q.vx = dx / d * 4.5; q.vz = dz / d * 4.5;
-                if (q.st != 'down') { q.st = 'down'; q.t = 0; u.aL.rotation.set(R() * 2 - 1, 0, .4 + R()); u.aR.rotation.set(R() * 2 - 1, 0, -.4 - R()); u.lL.rotation.set(R() * .8, 0, .2); u.lR.rotation.set(-R() * .8, 0, -.2); if (u.kL) { u.kL.rotation.x = R(); u.kR.rotation.x = R() } }
-                if (R() < .6) brk(q, (R() * 8) | 0)
-            } else if (q.st != 'down' && d < 8) { q.st = 'flee'; q.ft = 4; target(q, 1) }
-        }
-        if (any) { try { noiseBurst(.08, 300, .5) } catch (e) { } }
-    }
-    window.IPPL = dt => {
-        const L = room.g.userData.ppl; if (!L) return; const W = room.RW, D = room.RD, t = performance.now() * .001;
-        for (const q of L) {
-            const m = q.m, u = m.userData, P = m.position;
-            if (q.st == 'down') {
-                q.t += dt; q.vx *= .92; q.vz *= .92; P.x = cl(P.x + q.vx * dt, -W / 2 + .4, W / 2 - .4); P.z = cl(P.z + q.vz * dt, -D / 2 + .4, D / 2 - .4);
-                m.rotation.x += (-1.5 - m.rotation.x) * Math.min(1, dt * 8); P.y = .12;
-                if (q.leg) m.rotation.y += Math.sin(t * 3 + q.ph) * dt * .6; // writhing, stays down for good
-                else if (q.t > 3.5) { q.st = 'idle'; q.w = 1; P.y = 0 }
-                continue
-            }
-            if (q.dance && (q.st == 'idle' || q.st == 'walk')) {
-                const hot = room.tip > 0, a0 = q.ph0 || 0;
-                if (q.dance == 2) { let a = Math.atan2(IN.x - P.x, IN.z - P.z) - m.rotation.y; m.rotation.y += Math.atan2(Math.sin(a), Math.cos(a)) * Math.min(1, dt * 3); anim(m, 0, 0, 0) }
-                else { P.y = Math.abs(Math.sin(t * 5 + a0)) * (hot ? .12 : .04); m.rotation.x += (0 - m.rotation.x) * Math.min(1, dt * 6); anim(m, t * 4 + a0, hot ? 1.1 : .6, 0); m.rotation.y += Math.sin(t * 2 + a0) * dt * 1.2; if (a0 > 3) { u.aL.rotation.set(-2.2 + Math.sin(t * 6 + a0) * .4, 0, .3); u.aR.rotation.set(-2.2 + Math.sin(t * 6 + a0 + 1) * .4, 0, -.3) } }
-                continue
-            }
-            m.rotation.x += (0 - m.rotation.x) * Math.min(1, dt * 6); P.y = 0;
-            const dx = q.tx - P.x, dz = q.tz - P.z, d = Math.hypot(dx, dz); let amp = 0;
-            if (q.st == 'idle') { q.w -= dt; if (q.w <= 0) { q.st = 'walk'; target(q) } }
-            else {
-                if (q.st == 'flee' && (q.ft -= dt) <= 0) q.st = 'walk';
-                const sp = q.st == 'flee' ? 3.4 : 1.1;
-                if (d < .25) { q.st = 'idle'; q.w = 1.5 + R() * 5 }
-                else { P.x += dx / d * sp * dt; P.z += dz / d * sp * dt; let a = Math.atan2(dx, dz) - m.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a)); m.rotation.y += a * Math.min(1, dt * 8); amp = sp > 2 ? 1.1 : .55; q.ph += sp * dt * 1.9 }
-            }
-            for (const b of room.fb) { const cx = cl(P.x, b[0], b[1]), cz = cl(P.z, b[2], b[3]), ex = P.x - cx, ez = P.z - cz, dd = Math.hypot(ex, ez); if (dd < .4 && dd > 1e-4) { P.x = cx + ex / dd * .4; P.z = cz + ez / dd * .4 } }
-            anim(m, q.ph, amp, 0);
-            if (q.brk[0] || q.brk[1]) u.aL.rotation.set(.2, 0, .5); if (q.brk[2] || q.brk[3]) u.aR.rotation.set(.2, 0, -.5)
-        }
-    }
-    const _kn = knock; knock = function (n) { n.keep = true; return _kn.apply(this, arguments) }; // everyone you touch is persistent
-})();
-</script>
-<script>
-// ===== nightclubs, automatic day/night + weather, witnesses, combo finisher =====
-(function () {
-    const R = Math.random, B0 = (g, w, h, d, x, y, z, c, basic) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), basic ? new T.MeshBasicMaterial({ color: c }) : new T.MeshStandardMaterial({ color: c, roughness: .4, metalness: .2 })); m.position.set(x, y, z); g.add(m); return m };
-    function club(r) {
-        const g = r.g, u = g.userData; if (r.kind != 'shop' || u.cb !== undefined) return;
-        u.cb = ((r.RW * 131 + r.RD * 17) | 0) % 3 == 0; if (!u.cb) return;
-        const W = r.RW, D = r.RD, H = r.H, bx = -W * .12, bz = D / 2 - 1.4, dj = [W * .3, D / 2 - 1.6]; u.bx = bx; u.bz = bz; u.dj = dj;
-        B0(g, W * .5, 1.1, .9, bx, .55, bz - .6, 0x1a1a22); B0(g, W * .5, .08, 1.1, bx, 1.14, bz - .6, 0x3a2a1a);
-        for (let i = 0; i < 14; i++)B0(g, .12, .3, .12, bx - W * .23 + i * W * .036, 1.33, bz - .6, [0xff3355, 0x33ddff, 0xffcc22, 0x66ff88][i % 4], 1);
-        B0(g, W * .5, 2.2, .2, bx, 1.5, D / 2 - .12, 0x15151c); B0(g, 3.2, 1.1, 1.3, dj[0], .55, dj[1], 0x111118); B0(g, 2, .05, .5, dj[0], 1.3, dj[1], 0x44ccff, 1);
-        r.fb.push([bx - W * .25, bx + W * .25, bz - 1.2, bz], [dj[0] - 1.6, dj[0] + 1.6, dj[1] - .7, dj[1] + .7]);
-        const tiles = [], tw = W * .1, td = D * .09;
-        for (let i = 0; i < 4; i++)for (let j = 0; j < 3; j++)tiles.push(B0(g, tw, .02, td, (i - 1.5) * tw * 1.05, .03, D * .08 + (j - 1) * td * 1.05, 0xff00ff, 1));
-        for (const sd of [-1, 1]) B0(g, .06, .06, D * .8, sd * (W / 2 - .1), H - .3, 0, sd < 0 ? 0xff2aa0 : 0x22d7ff, 1);
-        const spots = [0, 1, 2].map(i => { const m = new T.Mesh(new T.CircleGeometry(1.7, 24), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .32, depthWrite: false, blending: T.AdditiveBlending })); m.rotation.x = -Math.PI / 2; m.position.y = .05; g.add(m); return m });
-        const L = u.ppl = u.ppl || [], add = (x, z, dance) => { const m = person(g, {}, x, z, R() * 6.28); m.rotation.order = 'YXZ'; L.push({ m, tx: x, tz: z, ph: R() * 6, ph0: R() * 6, w: 0, st: 'idle', t: 0, ft: 0, vx: 0, vz: 0, brk: {}, dance }) };
-        for (let i = 0; i < 10; i++)add((R() - .5) * W * .36, D * .08 + (R() - .5) * D * .24, 1); add(bx + 1, bz + .25, 2);
-        u.cf = (t) => { tiles.forEach((m, k) => m.material.color.setHSL((t * .3 + k * .09) % 1, 1, .5)); spots.forEach((m, i) => { m.position.x = Math.sin(t * .7 + i * 2) * W * .3; m.position.z = D * .08 + Math.cos(t * .9 + i) * D * .15; m.material.color.setHSL((t * .2 + i * .33) % 1, 1, .55) }); hemi.intensity = .22; fill.intensity = .04 };
-    }
-    const _en = enter; enter = function () { const r = _en.apply(this, arguments); try { club(room) } catch (e) { } return r };
-    const _lv = leave; leave = function () { _lv.apply(this, arguments); try { applyTime() } catch (e) { } };
-    window.CLUBCTX = () => { const u = room.g.userData; if (!u.cb) return; if (Math.hypot(IN.x - u.bx, IN.z - (u.bz - 1.8)) < 2.4) IN.ctx = 'drink'; else if (Math.hypot(IN.x - u.dj[0], IN.z - (u.dj[1] - 1.4)) < 2.2) IN.ctx = 'tip' };
-    const _ip = window.IPPL; window.IPPL = function (dt) { _ip(dt); const f = room.g.userData.cf; if (f) f(performance.now() * .001, dt); if (room.tip > 0) room.tip -= dt };
-    // ---- automatic day/night cycle (15 real minutes per day) + random rain storms
-    let wx = 120 + R() * 120;
-    setInterval(() => {
-        const a = $('auto'); if (!a || !a.checked || paused || building) return;
-        S.time = (S.time + .25 * 24 / 900) % 24; const h = Math.floor(S.time), m = Math.floor((S.time - h) * 60); $('t').value = S.time; $('tv').textContent = h + ':' + (m < 10 ? '0' : '') + m;
-        try { applyTime() } catch (e) { }
-        if ((wx -= .25) <= 0) { const r = $('rain'); r.checked = !r.checked; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); wx = r.checked ? 60 + R() * 90 : 150 + R() * 200; msg(r.checked ? 'Rain is rolling in' : 'The rain is clearing') }
-    }, 250);
-    // ---- witnesses panic and may call the cops; third punch in a row is a bone-breaking finisher
-    let cmb = 0, lp = 0, pu = 0, lastC = 0, heavy = 0;
-    setInterval(() => { if (foot.punch > .3 && !pu) { pu = 1; const n = performance.now(); cmb = n - lp < 900 ? cmb + 1 : 1; lp = n; if (cmb >= 3) { heavy = 1; cmb = 0 } } else if (foot.punch <= 0) pu = 0 }, 30);
-    const _kn = knock; knock = function (n, vx, vz, vy, dead) {
-        const near = foot.on && !IN && Math.hypot(n.x - foot.x, n.z - foot.z) < 2.6, first = !n.keep;
-        if (near && heavy) { arguments[1] = vx * 2.2; arguments[2] = vz * 2.2; arguments[3] = 7 }
-        const r = _kn.apply(this, arguments);
-        if (near && heavy && n.rag) { heavy = 0; try { ragBreak(n, (R() * 8) | 0); ragBreak(n, (R() * 8) | 0) } catch (e) { } msg('COMBO FINISHER!') }
-        if (first && foot.on && !IN) { try { scare(n.x, n.z, 22) } catch (e) { } const t = performance.now(); if (near && t - lastC > 6000) { lastC = t; crime(.5) } }
-        return r
-    };
 })();
 </script>
 </body>
